@@ -186,7 +186,7 @@ class TensorCreationSuite extends DimwitTest:
 
     it("can be consumed as gather indices by select"):
       val t = Tensor1(Axis[A]).fromArray(Array(10.0f, 20.0f, 30.0f))
-      t.select(Axis[A].at(Tensor1(Axis[B]).fromRange(0 until 3))) shouldEqual Tensor1(Axis[B]).fromArray(Array(10.0f, 20.0f, 30.0f))
+      t.select(Axis[A].at(Idx.fromInt32(Axis[A])(Tensor1(Axis[B]).fromRange(0 until 3)))) shouldEqual Tensor1(Axis[B]).fromArray(Array(10.0f, 20.0f, 30.0f))
 
   describe("linspace"):
 

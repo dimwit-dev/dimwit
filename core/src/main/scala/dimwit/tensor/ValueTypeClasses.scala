@@ -51,3 +51,13 @@ object ValueTypeClasses:
 
   object IsBoolean:
     def apply[V](using ev: IsBoolean[V]): IsBoolean[V] = ev
+
+  /** Type class marker for positions along an axis, i.e. `Idx[L]`.
+    * Deliberately not an `IsNumber`: positions can be compared, but there is no arithmetic on them.
+    */
+  @implicitNotFound("Operation only valid for tensors of positions (Idx[L]).")
+  trait IsIndex[V] extends HasDType[V]:
+    def dtype: DType
+
+  object IsIndex:
+    def apply[V](using ev: IsIndex[V]): IsIndex[V] = ev

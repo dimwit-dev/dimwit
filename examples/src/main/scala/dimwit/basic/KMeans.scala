@@ -45,7 +45,7 @@ trait CenterBasedClustering(
   def assignPoints(
       points: Tensor2[Point, Dim, Float32],
       centers: Tensor2[Cluster, Dim, Float32]
-  ): Tensor1[Point, Int32] =
+  ): Tensor1[Point, Idx[Cluster]] =
     val distances = pairwiseDistances(points, centers)
     distances.argmin(Axis[Cluster])
 
@@ -57,10 +57,11 @@ trait CenterBasedClustering(
     */
   private def calcCenters(
       points: Tensor2[Point, Dim, Float32],
-      assignments: Tensor1[Point, Int32]
+      assignments: Tensor1[Point, Idx[Cluster]]
   ): Tensor2[Cluster, Dim, Float32] =
     val centers = (0 until nClusters).map: clusterIndex =>
-      val clusterMembershipMask = assignments.elementEquals(Tensor.like(assignments).fill(clusterIndex))
+      val cluster = Idx(Axis[Cluster])(clusterIndex)
+      val clusterMembershipMask = assignments.elementEquals_!(cluster)
       calcCenter(where(clusterMembershipMask.broadcastTo(points.shape), points, Tensor.like(points).fill(Float.NaN)))
 
     stack(centers, Axis[Cluster])
@@ -160,7 +161,6 @@ object KMeans:
       println(f"Inertia (within-cluster sum of distances): $inertia%.2f\n")
 
       // ── Report discovered clusters ─────────────────────────────────────────────
-      val nTotal = n * k
       println(s"Discovered centers (${name}) vs true centers:")
       println(f"  ${"cluster"}%-9s  ${"centroid (x,y)"}%-22s  ${"true center"}%-16s  size")
       println("  " + "─" * 65)
@@ -172,10 +172,10 @@ object KMeans:
         val cy = center(Axis[Dim].at(1)).item
 
         // Cluster size: count points whose assignment equals c.
-        // elementEquals produces [Point, Bool]; asFloat32 then sum gives a count.
+        // elementEquals_! with the position c produces [Point, Bool]; asFloat32 then sum gives a count.
         val clusterSize =
           assignments
-            .elementEquals(Tensor(Shape(Axis[Point] -> nTotal)).fill(c))
+            .elementEquals_!(Idx(Axis[Cluster])(c))
             .asFloat32.sum.item.toInt
 
         val tc = trueCenters(c)

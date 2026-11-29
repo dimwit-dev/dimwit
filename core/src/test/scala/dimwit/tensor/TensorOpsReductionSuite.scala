@@ -117,11 +117,11 @@ class TensorOpsReductionSuite extends DimwitTest:
 
     it("argmax axis A"):
       val res = t2.argmax(axis = Axis[A])
-      res shouldEqual Tensor.like(res).fromArray(Array(1, 1, 1))
+      res shouldEqual Tensor1(Axis[B]).fromArray(Array(1, 1, 1))
 
     it("argmax axis B"):
       val res = t2.argmax(axis = Axis[B])
-      res shouldEqual Tensor.like(res).fromArray(Array(2, 2))
+      res shouldEqual Tensor1(Axis[A]).fromArray(Array(2, 2))
 
     it("argmin"):
       withClue("JAX default to flatten tensor for argmin without axis is not supported."):
@@ -129,11 +129,11 @@ class TensorOpsReductionSuite extends DimwitTest:
 
     it("argmin axis A"):
       val res = t2.argmin(axis = Axis[A])
-      res shouldEqual Tensor.like(res).fromArray(Array(0, 0, 0))
+      res shouldEqual Tensor1(Axis[B]).fromArray(Array(0, 0, 0))
 
     it("argmin axis B"):
       val res = t2.argmin(axis = Axis[B])
-      res shouldEqual Tensor.like(res).fromArray(Array(0, 0))
+      res shouldEqual Tensor1(Axis[A]).fromArray(Array(0, 0))
 
   describe("Boolean Reductions"):
     it("all"):

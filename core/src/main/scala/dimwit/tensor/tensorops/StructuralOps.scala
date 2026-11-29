@@ -538,7 +538,7 @@ private[dimwit] object StructuralExtensions:
     /** Select the tensor at an index given by a tensor along an axis, removing the axis.
       * The index may be traced, e.g. a loop index under `jit`.
       *
-      * @param selector of the form `Axis[L].at(index: Tensor0[Int32])`
+      * @param selector of the form `Axis[L].at(index: Tensor0[Idx[L]])` or `Axis[L].at(index: Tensor0[Int32])`
       */
     def select[L](selector: AxisAtTensorIndex[L])(using
         ev: AxisRemover[T, L],
@@ -579,7 +579,7 @@ private[dimwit] object StructuralExtensions:
     /** Select the tensor at the indices of a vector along an axis, like `jnp.take`.
       * The axis is replaced by the axis of the indices. Out-of-bounds indices yield NaN for floating tensors.
       *
-      * @param selector of the form `Axis[L].at(indices: Tensor1[L2, Int32])`
+      * @param selector of the form `Axis[L].at(indices: Tensor1[L2, Idx[L]])`
       */
     def select[L, L2](selector: AxisAtTensorIndices[L, L2])(using
         ev: AxisReplacer[T, L, L2],
@@ -638,7 +638,7 @@ private[dimwit] object StructuralExtensions:
     /** A copy of the tensor with new values at an index given by a tensor along an axis. The index may be traced.
       * An out-of-bounds index leaves the tensor unchanged.
       *
-      * @param selector of the form `Axis[L].at(index: Tensor0[Int32])`
+      * @param selector of the form `Axis[L].at(index: Tensor0[Idx[L]])` or `Axis[L].at(index: Tensor0[Int32])`
       * @param value the new values, with the shape of `tensor.select(selector)`
       */
     def updated[L](selector: AxisAtTensorIndex[L])(using
@@ -688,7 +688,7 @@ private[dimwit] object StructuralExtensions:
     /** A copy of the tensor with new values at the indices of a vector along an axis. Out-of-bounds indices are skipped;
       * for repeated indices, it is unspecified which of their values is written.
       *
-      * @param selector of the form `Axis[L].at(indices: Tensor1[L2, Int32])`
+      * @param selector of the form `Axis[L].at(indices: Tensor1[L2, Idx[L]])`
       * @param value the new values, with the shape of `tensor.select(selector)`
       */
     def updated[L, L2](selector: AxisAtTensorIndices[L, L2])(using
