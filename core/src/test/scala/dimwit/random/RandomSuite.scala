@@ -1,6 +1,7 @@
 package dimwit.random
 
 import dimwit.*
+import dimwit.conversions.*
 import dimwit.jax.Jax
 import me.shadaj.scalapy.py
 
@@ -61,29 +62,23 @@ class RandomSuite extends DimwitTest:
 
     vmapResults should approxEqual(individualResults)
 
-  it("permutation creates valid permutation of indices"):
+  it("permutation creates valid permutation of positions"):
     val key = Random.Key(789)
     val n = 10
-    val perm = Random.permutation(Axis[A] -> n)(key)
+    val perm: Tensor1[A, Idx[A]] = Random.permutation(Axis[A] -> n)(key)
 
     // Check that the permutation has the correct length
     perm.shape should equal(Shape(Axis[A] -> n))
 
-    // Check that all elements are in range [0, n-1]
-    val minVal = perm.min.item
-    val maxVal = perm.max.item
-    minVal should be >= 0
-    maxVal should be < n
+    // Check that it contains every position along A exactly once
+    perm.toSeq.sorted shouldBe (0 until n)
 
-    // Check that all elements are unique (sum of unique permutation = sum of 0..n-1)
-    val expectedSum = (n * (n - 1)) / 2
-    perm.sum.item shouldBe expectedSum
+    // Applying the permutation to the identity gives the permutation itself
+    val identity: Tensor1[A, Idx[A]] = Idx.fromInt32(Axis[A])(Tensor1(Axis[A]).fromRange(0 until n))
+    (identity(Axis[A].at(perm)) === perm).item shouldBe true
 
-    // Check that it's actually permuted (with very high probability it won't be identical)
-    // By checking the first element is not 0 (fails 1/10 of the time, but good enough)
-    val original = Tensor1(Axis[A]).fromArray((0 until n).toArray)
-    val isIdentity = (perm === original).item
-    isIdentity shouldBe false
+    // Check that it's actually permuted (for this key it is not the identity)
+    (perm === identity).item shouldBe false
 
   it("permutation with take can shuffle tensor rows"):
     val key = Random.Key(101112)

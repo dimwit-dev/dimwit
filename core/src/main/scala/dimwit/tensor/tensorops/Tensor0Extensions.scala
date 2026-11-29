@@ -1,7 +1,10 @@
 package dimwit.tensor.tensorops
 
 import dimwit.tensor.DType.*
+import dimwit.tensor.Idx
 import dimwit.tensor.Tensor0
+
+import scala.annotation.targetName
 
 private[dimwit] object Tensor0Extensions:
 
@@ -43,6 +46,15 @@ private[dimwit] object Tensor0Extensions:
     /** return the underlying Int value of the scalar tensor.
       * Attention! Breaks the computational graph.
       */
+    def item: Int =
+      checkTracer(scalar)
+      scalar.jaxValue.item().as[Int]
+
+  extension [L](scalar: Tensor0[Idx[L]])
+    /** return the position as an Int.
+      * Attention! Breaks the computational graph.
+      */
+    @targetName("itemIdx")
     def item: Int =
       checkTracer(scalar)
       scalar.jaxValue.item().as[Int]

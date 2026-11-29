@@ -2,7 +2,7 @@ package dimwit.tensor.tensorops
 
 import dimwit.jax.Jax
 import dimwit.tensor.Axis
-import dimwit.tensor.DType.Int32
+import dimwit.tensor.Idx
 import dimwit.tensor.Label
 import dimwit.tensor.Labels
 import dimwit.tensor.ShapeTypeHelpers.AxisIndex
@@ -24,8 +24,8 @@ private[dimwit] object AlongAxisTensor1Ops:
   def sort[L: Label, V: IsNumber](t: Tensor1[L, V]): Tensor1[L, V] =
     Tensor(Jax.jnp.sort(t.jaxValue, axis = 0))
 
-  /** returns the indices that would sort the Tensor1 `t`. */
-  def argsort[L: Label, V: IsNumber](t: Tensor1[L, V]): Tensor1[L, Int32] =
+  /** returns the positions that would sort the Tensor1 `t`, i.e. the permutation of `L` that sorts it. */
+  def argsort[L: Label, V: IsNumber](t: Tensor1[L, V]): Tensor1[L, Idx[L]] =
     Tensor(Jax.jnp.argsort(t.jaxValue, axis = 0))
 
   /** computes the cumulative sum of the Tensor1 `t`. */
@@ -72,7 +72,7 @@ private[dimwit] object AlongAxisOps:
     t.vapply(axis)(AlongAxisTensor1Ops.roll(shift))
 
   /** returns the indices that would sort `t` along the specified axis. */
-  def argsort[T <: Tuple: Labels, V: IsNumber, L: Label](t: Tensor[T, V], axis: Axis[L])(using AxisIndex[T, L]): Tensor[T, Int32] =
+  def argsort[T <: Tuple: Labels, V: IsNumber, L: Label](t: Tensor[T, V], axis: Axis[L])(using AxisIndex[T, L]): Tensor[T, Idx[L]] =
     t.vapply(axis)(AlongAxisTensor1Ops.argsort)
 
   /** sorts `t` along the specified axis. */
@@ -123,7 +123,7 @@ private[dimwit] object AlongAxisExtensions:
   extension [T <: Tuple: Labels, V: IsNumber](t: Tensor[T, V])
 
     /** Returns a tensor of indices that would sort `t` along the specified axis */
-    def argsort[L: Label](axis: Axis[L])(using AxisIndex[T, L]): Tensor[T, Int32] =
+    def argsort[L: Label](axis: Axis[L])(using AxisIndex[T, L]): Tensor[T, Idx[L]] =
       AlongAxisOps.argsort(t, axis)
 
     /** sorts the tensor `t` along the specified axis */

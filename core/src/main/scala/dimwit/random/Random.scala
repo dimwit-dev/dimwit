@@ -3,7 +3,6 @@ package dimwit.random
 import dimwit.tensortree.TensorTree
 import dimwit.jax.Jax
 import dimwit.python.PyBridge.liftPyTensor
-import dimwit.tensor.DType.Int32
 import dimwit.*
 import dimwit.tensor.TupleHelpers.TupleNOf
 import dimwit.tensor.*
@@ -81,9 +80,9 @@ object Random:
     * @param key
     *   The random key
     * @return
-    *   A 1D tensor containing a random permutation of [0, 1, ..., n-1]
+    *   A random permutation of the positions [0, 1, ..., n-1] along the axis
     */
-  def permutation[L: Label](dim: AxisExtent[L])(key: Key): Tensor1[L, Int32] =
+  def permutation[L: Label](dim: AxisExtent[L])(key: Key): Tensor1[L, Idx[L]] =
     liftPyTensor(Jax.jrandom.permutation(key.jaxKey, dim.size))
 
   object Key:

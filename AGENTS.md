@@ -531,9 +531,9 @@ println(s"Sum along B: ${sumB}")  // [6.0, 15.0]
 val meanA = data.mean(Axis[A])  // [2.5, 3.5, 4.5]
 val meanB = data.mean(Axis[B])  // [2.0, 5.0]
 
-// Argmax / Argmin (returns indices)
-val argmaxB: Tensor1[A, Int32] = data.argmax(Axis[B])
-val argminB: Tensor1[A, Int32] = data.argmin(Axis[B])
+// Argmax / Argmin (returns positions along the reduced axis, see "Positions along an Axis")
+val argmaxB: Tensor1[A, Idx[B]] = data.argmax(Axis[B])
+val argminB: Tensor1[A, Idx[B]] = data.argmin(Axis[B])
 ```
 
 **Error: Reducing on non-existent axis**
@@ -782,7 +782,8 @@ val gridPicked = grid.select(Axis[A].at(Seq(3, 0))) // rows 3, 0
 val gridTupled = grid.select(Axis[A].at((3, 0))) // the same, note the double parentheses
 
 // Vector of indices, like jnp.take: the axis is replaced by the axis of the indices
-val order = Tensor1(Axis[C]).fromArray(Array(2, 0, 2))
+// The positions must be along B (Idx[B]); integers are converted with Idx.fromInt32
+val order: Tensor1[C, Idx[B]] = Idx.fromInt32(Axis[B])(Tensor1(Axis[C]).fromArray(Array(2, 0, 2)))
 val gridGathered: Tensor2[A, C, Float32] = grid.select(Axis[B].at(order))
 
 // Window of static size, like jax.lax.dynamic_slice: keeps the axis with the window size as extent
@@ -863,6 +864,277 @@ grid.select(Axis[A].at(3, 2))
 // 	at dimwit.package$.select(package.scala:80)
 // 	at repl.MdocSession$MdocApp20.$init$$$anonfun$6(AGENTS.md:809)
 ```
+
+### Positions along an Axis: `Idx[L]`
+
+A position along the axis `L` is a value of type `Idx[L]`, e.g. `Tensor1[A, Idx[B]]` holds for each position along
+`A` a position along `B`. At runtime an `Idx[L]` is an `int32`; the label is only part of the type, so a position
+can only be used along the axis it belongs to. `argmax`, `argmin`, `argsort`, `Random.permutation` and
+`Categorical.sample` produce positions. `Axis[L].at(...)` accepts a vector of positions only as `Idx[L]`; a single
+index or the start of a window may also be a plain `Tensor0[Int32]`, e.g. the index of a `foriLoop`.
+
+```scala
+// argmax gives positions along the reduced axis B ...
+val maxColumn: Tensor1[A, Idx[B]] = grid.argmax(Axis[B])
+
+// ... which select along B, here the maximum of each row
+val rowMax = zipvmap(Axis[A])(grid, maxColumn)((row, b) => row(Axis[B].at(b)))
+
+// argsort gives the permutation of the axis that sorts it
+val column = Tensor1(Axis[B]).fromArray(Array(3.0f, 1.0f, 2.0f))
+val sorted = column(Axis[B].at(column.argsort(Axis[B])))
+
+// A random permutation of A shuffles along A
+val shuffledRows = grid(Axis[A].at(dimwit.random.Random.permutation(grid.extent(Axis[A]))(dimwit.random.Random.Key(0))))
+
+// Positions from outside DimWit: Idx(axis)(index) and Idx.fromInt32(axis)(tensor); asInt32 converts back.
+// They are not checked: as for Int32 indices, JAX clamps or skips out-of-bounds positions
+val column2: Tensor0[Idx[B]] = Idx(Axis[B])(2)
+val picked: Tensor1[C, Idx[B]] = Idx.fromInt32(Axis[B])(Tensor1(Axis[C]).fromArray(Array(2, 0)))
+val pickedColumns: Tensor2[A, C, Float32] = grid(Axis[B].at(picked))
+val asIntegers: Tensor1[C, Int32] = picked.asInt32
+
+// Positions can be compared, e.g. to find the rows whose maximum is in column 2
+val maxInColumn2: Tensor1[A, Bool] = maxColumn.elementEquals_!(column2)
+```
+
+```scala
+// ERROR: a position along B cannot select along A
+val wrongAxis = grid(Axis[A].at(maxColumn))
+// error:
+// None of the overloaded alternatives of method at in class Axis with types
+//  [I <: NonEmptyTuple]
+//   (indices: I): dimwit.tensor.AxisAtTupleIndices[MdocApp1.this.A, I]
+//  (start: dimwit.tensor.Tensor0[dimwit.tensor.Idx[MdocApp1.this.A]], windowSize:
+//   Int): dimwit.tensor.AxisAtWindow[MdocApp1.this.A]
+//  (start: dimwit.tensor.Tensor0[dimwit.tensor.DType.Int32], windowSize: Int):
+//   dimwit.tensor.AxisAtWindow[MdocApp1.this.A]
+//  (start: Int, windowSize: Int): dimwit.tensor.AxisAtWindow[MdocApp1.this.A]
+//  (indices: Seq[Int]): dimwit.tensor.AxisAtIndices[MdocApp1.this.A]
+//  (range: Range): dimwit.tensor.AxisAtRange[MdocApp1.this.A]
+//  [L2]
+//   (indices: dimwit.tensor.Tensor1[L2, dimwit.tensor.Idx[MdocApp1.this.A]]):
+//     dimwit.tensor.AxisAtTensorIndices[MdocApp1.this.A, L2]
+//  (index: dimwit.tensor.Tensor0[dimwit.tensor.Idx[MdocApp1.this.A]]):
+//   dimwit.tensor.AxisAtTensorIndex[MdocApp1.this.A]
+//  (index: dimwit.tensor.Tensor0[dimwit.tensor.DType.Int32]):
+//   dimwit.tensor.AxisAtTensorIndex[MdocApp1.this.A]
+//  (index: Int): dimwit.tensor.AxisAtIndex[MdocApp1.this.A]
+// match arguments ((MdocApp1.this.maxColumn :
+//   dimwit.tensor.Tensor1[MdocApp1.this.A, dimwit.tensor.Idx[MdocApp1.this.B]]))
+// val wrongAxis = grid(Axis[A].at(maxColumn))
+//                      ^^^^^^^^^^
+// error:
+// value apply is not a member of dimwit.tensor.Tensor2[MdocApp1.this.A, MdocApp1.this.B,
+//   dimwit.tensor.DType.Float32].
+// An extension method was tried, but could not be fully constructed:
+// 
+//     apply(this.grid)
+// 
+//     failed with:
+// 
+//         Ambiguous overload. The overloaded alternatives of method apply in package dimwit with types
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L]
+//               (selector: dimwit.tensor.AxisAtIndex[L])
+//                 (using ev: dimwit.tensor.ShapeTypeHelpers.AxisRemover[T, L], labels:
+//                   dimwit.tensor.Labels[ev.RemainingAxes]):
+//                   dimwit.tensor.Tensor[ev.RemainingAxes, V]
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L]
+//               (selector: dimwit.tensor.AxisAtTensorIndex[L])
+//                 (using ev: dimwit.tensor.ShapeTypeHelpers.AxisRemover[T, L], labels:
+//                   dimwit.tensor.Labels[ev.RemainingAxes]):
+//                   dimwit.tensor.Tensor[ev.RemainingAxes, V]
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L]
+//               (selector: dimwit.tensor.AxisAtRange[L])
+//                 (using axisIndex: dimwit.tensor.ShapeTypeHelpers.AxisIndex[T, L], labels
+//                   : dimwit.tensor.Labels[T]): dimwit.tensor.Tensor[T, V]
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L]
+//               (selector: dimwit.tensor.AxisAtIndices[L])
+//                 (using axisIndex: dimwit.tensor.ShapeTypeHelpers.AxisIndex[T, L], labels
+//                   : dimwit.tensor.Labels[T]): dimwit.tensor.Tensor[T, V]
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L, I <: NonEmptyTuple]
+//               (selector: dimwit.tensor.AxisAtTupleIndices[L, I])
+//                 (using axisIndex: dimwit.tensor.ShapeTypeHelpers.AxisIndex[T, L], labels
+//                   : dimwit.tensor.Labels[T]): dimwit.tensor.Tensor[T, V]
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L, L2]
+//               (selector: dimwit.tensor.AxisAtTensorIndices[L, L2])
+//                 (using ev: dimwit.tensor.ShapeTypeHelpers.AxisReplacer[T, L, L2], labels
+//                   : dimwit.tensor.Labels[ev.NewShape]):
+//                   dimwit.tensor.Tensor[ev.NewShape, V]
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L]
+//               (selector: dimwit.tensor.AxisAtWindow[L])
+//                 (using axisIndex: dimwit.tensor.ShapeTypeHelpers.AxisIndex[T, L], labels
+//                   : dimwit.tensor.Labels[T]): dimwit.tensor.Tensor[T, V]
+//         all match arguments ((MdocApp1.this.grid :
+//           dimwit.tensor.Tensor2[MdocApp1.this.A, MdocApp1.this.B,
+//             dimwit.tensor.DType.Float32]
+//         ))(<error None of the overloaded alternatives of method at in class Axis with types
+//          [I <: NonEmptyTuple]
+//           (indices: I): dimwit.tensor.AxisAtTupleIndices[MdocApp1.this.A, I]
+//          (start: dimwit.tensor.Tensor0[dimwit.tensor.Idx[MdocApp1.this.A]], windowSize:
+//           Int): dimwit.tensor.AxisAtWindow[MdocApp1.this.A]
+//          (start: dimwit.tensor.Tensor0[dimwit.tensor.DType.Int32], windowSize: Int):
+//           dimwit.tensor.AxisAtWindow[MdocApp1.this.A]
+//          (start: Int, windowSize: Int): dimwit.tensor.AxisAtWindow[MdocApp1.this.A]
+//          (indices: Seq[Int]): dimwit.tensor.AxisAtIndices[MdocApp1.this.A]
+//          (range: Range): dimwit.tensor.AxisAtRange[MdocApp1.this.A]
+//          [L2]
+//           (indices: dimwit.tensor.Tensor1[L2, dimwit.tensor.Idx[MdocApp1.this.A]]):
+//             dimwit.tensor.AxisAtTensorIndices[MdocApp1.this.A, L2]
+//          (index: dimwit.tensor.Tensor0[dimwit.tensor.Idx[MdocApp1.this.A]]):
+//           dimwit.tensor.AxisAtTensorIndex[MdocApp1.this.A]
+//          (index: dimwit.tensor.Tensor0[dimwit.tensor.DType.Int32]):
+//           dimwit.tensor.AxisAtTensorIndex[MdocApp1.this.A]
+//          (index: Int): dimwit.tensor.AxisAtIndex[MdocApp1.this.A]
+//         match arguments ((MdocApp1.this.maxColumn :
+//           dimwit.tensor.Tensor1[MdocApp1.this.A, dimwit.tensor.Idx[MdocApp1.this.B]]))>)
+// val wrongAxis = grid(Axis[A].at(maxColumn))
+//                 ^^^^
+```
+
+```scala
+// ERROR: a vector of plain Int32 indices is not accepted, convert it with Idx.fromInt32
+val unchecked = grid(Axis[B].at(Tensor1(Axis[C]).fromArray(Array(2, 0))))
+// error:
+// None of the overloaded alternatives of method at in class Axis with types
+//  [I <: NonEmptyTuple]
+//   (indices: I): dimwit.tensor.AxisAtTupleIndices[MdocApp1.this.B, I]
+//  (start: dimwit.tensor.Tensor0[dimwit.tensor.Idx[MdocApp1.this.B]], windowSize:
+//   Int): dimwit.tensor.AxisAtWindow[MdocApp1.this.B]
+//  (start: dimwit.tensor.Tensor0[dimwit.tensor.DType.Int32], windowSize: Int):
+//   dimwit.tensor.AxisAtWindow[MdocApp1.this.B]
+//  (start: Int, windowSize: Int): dimwit.tensor.AxisAtWindow[MdocApp1.this.B]
+//  (indices: Seq[Int]): dimwit.tensor.AxisAtIndices[MdocApp1.this.B]
+//  (range: Range): dimwit.tensor.AxisAtRange[MdocApp1.this.B]
+//  [L2]
+//   (indices: dimwit.tensor.Tensor1[L2, dimwit.tensor.Idx[MdocApp1.this.B]]):
+//     dimwit.tensor.AxisAtTensorIndices[MdocApp1.this.B, L2]
+//  (index: dimwit.tensor.Tensor0[dimwit.tensor.Idx[MdocApp1.this.B]]):
+//   dimwit.tensor.AxisAtTensorIndex[MdocApp1.this.B]
+//  (index: dimwit.tensor.Tensor0[dimwit.tensor.DType.Int32]):
+//   dimwit.tensor.AxisAtTensorIndex[MdocApp1.this.B]
+//  (index: Int): dimwit.tensor.AxisAtIndex[MdocApp1.this.B]
+// match arguments (dimwit.tensor.Tensor1[MdocApp1.this.C, dimwit.tensor.DType.Int32])
+// val unchecked = grid(Axis[B].at(Tensor1(Axis[C]).fromArray(Array(2, 0))))
+//                      ^^^^^^^^^^
+// error:
+// value apply is not a member of dimwit.tensor.Tensor2[MdocApp1.this.A, MdocApp1.this.B,
+//   dimwit.tensor.DType.Float32].
+// An extension method was tried, but could not be fully constructed:
+// 
+//     apply(this.grid)
+// 
+//     failed with:
+// 
+//         Ambiguous overload. The overloaded alternatives of method apply in package dimwit with types
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L]
+//               (selector: dimwit.tensor.AxisAtIndex[L])
+//                 (using ev: dimwit.tensor.ShapeTypeHelpers.AxisRemover[T, L], labels:
+//                   dimwit.tensor.Labels[ev.RemainingAxes]):
+//                   dimwit.tensor.Tensor[ev.RemainingAxes, V]
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L]
+//               (selector: dimwit.tensor.AxisAtTensorIndex[L])
+//                 (using ev: dimwit.tensor.ShapeTypeHelpers.AxisRemover[T, L], labels:
+//                   dimwit.tensor.Labels[ev.RemainingAxes]):
+//                   dimwit.tensor.Tensor[ev.RemainingAxes, V]
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L]
+//               (selector: dimwit.tensor.AxisAtRange[L])
+//                 (using axisIndex: dimwit.tensor.ShapeTypeHelpers.AxisIndex[T, L], labels
+//                   : dimwit.tensor.Labels[T]): dimwit.tensor.Tensor[T, V]
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L]
+//               (selector: dimwit.tensor.AxisAtIndices[L])
+//                 (using axisIndex: dimwit.tensor.ShapeTypeHelpers.AxisIndex[T, L], labels
+//                   : dimwit.tensor.Labels[T]): dimwit.tensor.Tensor[T, V]
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L, I <: NonEmptyTuple]
+//               (selector: dimwit.tensor.AxisAtTupleIndices[L, I])
+//                 (using axisIndex: dimwit.tensor.ShapeTypeHelpers.AxisIndex[T, L], labels
+//                   : dimwit.tensor.Labels[T]): dimwit.tensor.Tensor[T, V]
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L, L2]
+//               (selector: dimwit.tensor.AxisAtTensorIndices[L, L2])
+//                 (using ev: dimwit.tensor.ShapeTypeHelpers.AxisReplacer[T, L, L2], labels
+//                   : dimwit.tensor.Labels[ev.NewShape]):
+//                   dimwit.tensor.Tensor[ev.NewShape, V]
+//          [T <: Tuple, V]
+//           (tensor: dimwit.tensor.Tensor[T, V])
+//             [L]
+//               (selector: dimwit.tensor.AxisAtWindow[L])
+//                 (using axisIndex: dimwit.tensor.ShapeTypeHelpers.AxisIndex[T, L], labels
+//                   : dimwit.tensor.Labels[T]): dimwit.tensor.Tensor[T, V]
+//         all match arguments ((MdocApp1.this.grid :
+//           dimwit.tensor.Tensor2[MdocApp1.this.A, MdocApp1.this.B,
+//             dimwit.tensor.DType.Float32]
+//         ))(<error None of the overloaded alternatives of method at in class Axis with types
+//          [I <: NonEmptyTuple]
+//           (indices: I): dimwit.tensor.AxisAtTupleIndices[MdocApp1.this.B, I]
+//          (start: dimwit.tensor.Tensor0[dimwit.tensor.Idx[MdocApp1.this.B]], windowSize:
+//           Int): dimwit.tensor.AxisAtWindow[MdocApp1.this.B]
+//          (start: dimwit.tensor.Tensor0[dimwit.tensor.DType.Int32], windowSize: Int):
+//           dimwit.tensor.AxisAtWindow[MdocApp1.this.B]
+//          (start: Int, windowSize: Int): dimwit.tensor.AxisAtWindow[MdocApp1.this.B]
+//          (indices: Seq[Int]): dimwit.tensor.AxisAtIndices[MdocApp1.this.B]
+//          (range: Range): dimwit.tensor.AxisAtRange[MdocApp1.this.B]
+//          [L2]
+//           (indices: dimwit.tensor.Tensor1[L2, dimwit.tensor.Idx[MdocApp1.this.B]]):
+//             dimwit.tensor.AxisAtTensorIndices[MdocApp1.this.B, L2]
+//          (index: dimwit.tensor.Tensor0[dimwit.tensor.Idx[MdocApp1.this.B]]):
+//           dimwit.tensor.AxisAtTensorIndex[MdocApp1.this.B]
+//          (index: dimwit.tensor.Tensor0[dimwit.tensor.DType.Int32]):
+//           dimwit.tensor.AxisAtTensorIndex[MdocApp1.this.B]
+//          (index: Int): dimwit.tensor.AxisAtIndex[MdocApp1.this.B]
+//         match arguments (dimwit.tensor.Tensor1[MdocApp1.this.C, dimwit.tensor.DType.Int32])>)
+// val unchecked = grid(Axis[B].at(Tensor1(Axis[C]).fromArray(Array(2, 0))))
+//                 ^^^^
+```
+
+```scala
+// ERROR: there is no arithmetic on positions, convert with asInt32 first
+val shifted = column2 + column2
+// error:
+// Operation only valid for Numeric (Int or Float) tensors..
+// I found:
+// 
+//     dimwit.tensor.ValueTypeClasses.IsNumber.given_IsNumber_V[
+//       dimwit.tensor.Idx[MdocApp1.this.B]](
+//       /* missing */
+//         summon[
+//           dimwit.tensor.ValueTypeClasses.IsInteger[
+//             dimwit.tensor.Idx[MdocApp1.this.B]]
+//         ]
+//     )
+// 
+// But no implicit values were found that match type dimwit.tensor.ValueTypeClasses.IsInteger[dimwit.tensor.Idx[MdocApp1.this.B]].
+// val shifted = column2 + column2
+//                         ^^^^^^^
+```
+
+**Note**: `Idx[L]` records the axis, not its extent. A position is only meaningful for a tensor whose axis `L` has the
+extent the position was computed for, e.g. not after `select(Axis[L].at(0 until 2))`.
 
 ---
 

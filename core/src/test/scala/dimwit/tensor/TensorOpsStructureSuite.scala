@@ -381,7 +381,7 @@ class TensorOpsStructureSuite extends DimwitTest:
 
     it("can be applied to the tensor like select"):
       val ab = Tensor2(Axis[A], Axis[B]).fromArray(Array.tabulate(3, 4)((a, b) => 10f * a + b))
-      val indices = Tensor1(Axis[C]).fromArray(Array(2, 0))
+      val indices = Idx.fromInt32(Axis[B])(Tensor1(Axis[C]).fromArray(Array(2, 0)))
       ab(Axis[A].at(1)) should approxEqual(ab.select(Axis[A].at(1)))
       ab(Axis[A].at(Tensor0(1))) should approxEqual(ab.select(Axis[A].at(Tensor0(1))))
       ab(Axis[A].at(0 until 2)) should approxEqual(ab.select(Axis[A].at(0 until 2)))
@@ -477,7 +477,7 @@ class TensorOpsStructureSuite extends DimwitTest:
 
       // Shape: A=2, B=3, the value at (a, b) is 10a + b
       val ab = Tensor2(Axis[A], Axis[B]).fromArray(Array.tabulate(2, 3)((a, b) => 10f * a + b))
-      val indices = Tensor1(Axis[C]).fromArray(Array(2, 0, 2, 1))
+      val indices = Idx.fromInt32(Axis[B])(Tensor1(Axis[C]).fromArray(Array(2, 0, 2, 1)))
 
       it("selects at the indices and replaces the axis by the axis of the indices"):
         val sliced = ab.select(Axis[B].at(indices))
@@ -485,17 +485,17 @@ class TensorOpsStructureSuite extends DimwitTest:
         sliced should approxEqual(Tensor2(Axis[A], Axis[C]).fromArray(Array(Array(2f, 0f, 2f, 1f), Array(12f, 10f, 12f, 11f))))
 
       it("keeps the axis when the indices have the same axis"):
-        val permutation = Tensor1(Axis[B]).fromArray(Array(2, 0, 1))
+        val permutation = Idx.fromInt32(Axis[B])(Tensor1(Axis[B]).fromArray(Array(2, 0, 1)))
         ab.select(Axis[B].at(permutation)) should approxEqual(Tensor2(Axis[A], Axis[B]).fromArray(Array(Array(2f, 0f, 1f), Array(12f, 10f, 11f))))
 
       it("updates at the indices"):
         val zeros = Tensor(ab.shape).fill(0f)
-        val positions = Tensor1(Axis[C]).fromArray(Array(2, 0))
+        val positions = Idx.fromInt32(Axis[B])(Tensor1(Axis[C]).fromArray(Array(2, 0)))
         val values = Tensor2(Axis[A], Axis[C]).fromArray(Array(Array(1f, 2f), Array(3f, 4f)))
         zeros.updated(Axis[B].at(positions))(values) should approxEqual(Tensor2(Axis[A], Axis[B]).fromArray(Array(Array(2f, 0f, 1f), Array(4f, 0f, 3f))))
 
       it("updated is the inverse of select for distinct indices"):
-        val permutation = Tensor1(Axis[B]).fromArray(Array(2, 0, 1))
+        val permutation = Idx.fromInt32(Axis[B])(Tensor1(Axis[B]).fromArray(Array(2, 0, 1)))
         Tensor(ab.shape).fill(0f).updated(Axis[B].at(permutation))(ab.select(Axis[B].at(permutation))) should approxEqual(ab)
 
     describe("roll"):
@@ -534,7 +534,7 @@ class TensorOpsStructureSuite extends DimwitTest:
       ab.focus(Axis[B].at(2)).focus(Axis[A].at(1)).updated(-1f) should approxEqual(written)
 
     it("writes where the chained select reads, for every selector"):
-      val idx = Tensor1(Axis[C]).fromArray(Array(3, 0))
+      val idx = Idx.fromInt32(Axis[B])(Tensor1(Axis[C]).fromArray(Array(3, 0)))
       ab.focus(Axis[A].at(0 to 2 by 2)).focus(Axis[B].at(idx)).updated(Tensor(Shape(Axis[A] -> 2, Axis[C] -> 2)).fill(-1f)) should approxEqual(
         Tensor2(Axis[A], Axis[B]).fromArray(Array(Array(-1f, 1f, 2f, -1f), Array(10f, 11f, 12f, 13f), Array(-1f, 21f, 22f, -1f)))
       )

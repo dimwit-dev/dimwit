@@ -11,7 +11,7 @@ import dimwit.tensor.ValueTypeClasses.IsBoolean
 import dimwit.tensor.ValueTypeClasses.IsFloating
 import dimwit.tensor.ValueTypeClasses.IsInteger
 import dimwit.tensor.ValueTypeClasses.IsNumber
-import dimwit.tensor.TypedIndex
+import dimwit.tensor.ElementIndex
 import dimwit.tensor.VType
 import me.shadaj.scalapy.py
 import me.shadaj.scalapy.py.SeqConverters
@@ -113,25 +113,25 @@ object Tensor:
       * using the provided function.
       */
     @targetName("fromFunctionFloat")
-    def fromFunction(f: TypedIndex[T] => Float): Tensor[T, Float32] =
+    def fromFunction(f: ElementIndex[T] => Float): Tensor[T, Float32] =
       Tensor(shape, VType[Float32]).fromArray(Tensor.tabulate(shape.dimensions, f))
     @targetName("fromFunctionDouble")
-    def fromFunction(f: TypedIndex[T] => Double): Tensor[T, Float64] =
+    def fromFunction(f: ElementIndex[T] => Double): Tensor[T, Float64] =
       Tensor(shape, VType[Float64]).fromArray(Tensor.tabulate(shape.dimensions, f))
     @targetName("fromFunctionByte")
-    def fromFunction(f: TypedIndex[T] => Byte): Tensor[T, Int8] =
+    def fromFunction(f: ElementIndex[T] => Byte): Tensor[T, Int8] =
       Tensor(shape, VType[Int8]).fromArray(Tensor.tabulate(shape.dimensions, f))
     @targetName("fromFunctionShort")
-    def fromFunction(f: TypedIndex[T] => Short): Tensor[T, Int16] =
+    def fromFunction(f: ElementIndex[T] => Short): Tensor[T, Int16] =
       Tensor(shape, VType[Int16]).fromArray(Tensor.tabulate(shape.dimensions, f))
     @targetName("fromFunctionInt")
-    def fromFunction(f: TypedIndex[T] => Int): Tensor[T, Int32] =
+    def fromFunction(f: ElementIndex[T] => Int): Tensor[T, Int32] =
       Tensor(shape, VType[Int32]).fromArray(Tensor.tabulate(shape.dimensions, f))
     @targetName("fromFunctionLong")
-    def fromFunction(f: TypedIndex[T] => Long): Tensor[T, Int64] =
+    def fromFunction(f: ElementIndex[T] => Long): Tensor[T, Int64] =
       Tensor(shape, VType[Int64]).fromArray(Tensor.tabulate(shape.dimensions, f))
     @targetName("fromFunctionBoolean")
-    def fromFunction(f: TypedIndex[T] => Boolean): Tensor[T, Bool] =
+    def fromFunction(f: ElementIndex[T] => Boolean): Tensor[T, Bool] =
       Tensor(shape, VType[Bool]).fromArray(Tensor.tabulate(shape.dimensions, f))
 
   /** Factory for creating tensors with a specific shape and a given value type
@@ -184,10 +184,10 @@ object Tensor:
     def fromArray(values: Array[Double])(using IsFloating[V]): Tensor[T, V] = ArrayWriter.fromArray[T, V](other.shape, values)
 
   /** Computes per-element values via eager Scala-side iteration. Used by [[ShapedFactory.fromFunction]]. */
-  private[tensor] def tabulate[T <: Tuple, V: scala.reflect.ClassTag](dims: List[Int], f: TypedIndex[T] => V): Array[V] =
+  private[tensor] def tabulate[T <: Tuple, V: scala.reflect.ClassTag](dims: List[Int], f: ElementIndex[T] => V): Array[V] =
     val strides = dims.scanRight(1)(_ * _).tail
     Array.tabulate(dims.product) { flatIdx =>
-      f(TypedIndex[T](IndexedSeq.tabulate(dims.length)(d => (flatIdx / strides(d)) % dims(d))))
+      f(ElementIndex[T](IndexedSeq.tabulate(dims.length)(d => (flatIdx / strides(d)) % dims(d))))
     }
 
   private[dimwit] def apply[T <: Tuple: Labels, V](jaxValue: Jax.PyDynamic): Tensor[T, V] = new Tensor(jaxValue)

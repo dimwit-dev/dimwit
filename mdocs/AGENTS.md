@@ -414,9 +414,9 @@ println(s"Sum along B: ${sumB}")  // [6.0, 15.0]
 val meanA = data.mean(Axis[A])  // [2.5, 3.5, 4.5]
 val meanB = data.mean(Axis[B])  // [2.0, 5.0]
 
-// Argmax / Argmin (returns indices)
-val argmaxB: Tensor1[A, Int32] = data.argmax(Axis[B])
-val argminB: Tensor1[A, Int32] = data.argmin(Axis[B])
+// Argmax / Argmin (returns positions along the reduced axis, see "Positions along an Axis")
+val argmaxB: Tensor1[A, Idx[B]] = data.argmax(Axis[B])
+val argminB: Tensor1[A, Idx[B]] = data.argmin(Axis[B])
 ```
 
 **Error: Reducing on non-existent axis**
@@ -562,7 +562,8 @@ val gridPicked = grid.select(Axis[A].at(Seq(3, 0))) // rows 3, 0
 val gridTupled = grid.select(Axis[A].at((3, 0))) // the same, note the double parentheses
 
 // Vector of indices, like jnp.take: the axis is replaced by the axis of the indices
-val order = Tensor1(Axis[C]).fromArray(Array(2, 0, 2))
+// The positions must be along B (Idx[B]); integers are converted with Idx.fromInt32
+val order: Tensor1[C, Idx[B]] = Idx.fromInt32(Axis[B])(Tensor1(Axis[C]).fromArray(Array(2, 0, 2)))
 val gridGathered: Tensor2[A, C, Float32] = grid.select(Axis[B].at(order))
 
 // Window of static size, like jax.lax.dynamic_slice: keeps the axis with the window size as extent
@@ -612,6 +613,57 @@ val gridWrongValue = grid.updated(Axis[A].at(0))(grid)
 // ERROR at runtime: a window with an Int start must lie inside the axis
 grid.select(Axis[A].at(3, 2))
 ```
+
+### Positions along an Axis: `Idx[L]`
+
+A position along the axis `L` is a value of type `Idx[L]`, e.g. `Tensor1[A, Idx[B]]` holds for each position along
+`A` a position along `B`. At runtime an `Idx[L]` is an `int32`; the label is only part of the type, so a position
+can only be used along the axis it belongs to. `argmax`, `argmin`, `argsort`, `Random.permutation` and
+`Categorical.sample` produce positions. `Axis[L].at(...)` accepts a vector of positions only as `Idx[L]`; a single
+index or the start of a window may also be a plain `Tensor0[Int32]`, e.g. the index of a `foriLoop`.
+
+```scala mdoc:silent
+// argmax gives positions along the reduced axis B ...
+val maxColumn: Tensor1[A, Idx[B]] = grid.argmax(Axis[B])
+
+// ... which select along B, here the maximum of each row
+val rowMax = zipvmap(Axis[A])(grid, maxColumn)((row, b) => row(Axis[B].at(b)))
+
+// argsort gives the permutation of the axis that sorts it
+val column = Tensor1(Axis[B]).fromArray(Array(3.0f, 1.0f, 2.0f))
+val sorted = column(Axis[B].at(column.argsort(Axis[B])))
+
+// A random permutation of A shuffles along A
+val shuffledRows = grid(Axis[A].at(dimwit.random.Random.permutation(grid.extent(Axis[A]))(dimwit.random.Random.Key(0))))
+
+// Positions from outside DimWit: Idx(axis)(index) and Idx.fromInt32(axis)(tensor); asInt32 converts back.
+// They are not checked: as for Int32 indices, JAX clamps or skips out-of-bounds positions
+val column2: Tensor0[Idx[B]] = Idx(Axis[B])(2)
+val picked: Tensor1[C, Idx[B]] = Idx.fromInt32(Axis[B])(Tensor1(Axis[C]).fromArray(Array(2, 0)))
+val pickedColumns: Tensor2[A, C, Float32] = grid(Axis[B].at(picked))
+val asIntegers: Tensor1[C, Int32] = picked.asInt32
+
+// Positions can be compared, e.g. to find the rows whose maximum is in column 2
+val maxInColumn2: Tensor1[A, Bool] = maxColumn.elementEquals_!(column2)
+```
+
+```scala mdoc:fail
+// ERROR: a position along B cannot select along A
+val wrongAxis = grid(Axis[A].at(maxColumn))
+```
+
+```scala mdoc:fail
+// ERROR: a vector of plain Int32 indices is not accepted, convert it with Idx.fromInt32
+val unchecked = grid(Axis[B].at(Tensor1(Axis[C]).fromArray(Array(2, 0))))
+```
+
+```scala mdoc:fail
+// ERROR: there is no arithmetic on positions, convert with asInt32 first
+val shifted = column2 + column2
+```
+
+**Note**: `Idx[L]` records the axis, not its extent. A position is only meaningful for a tensor whose axis `L` has the
+extent the position was computed for, e.g. not after `select(Axis[L].at(0 until 2))`.
 
 ---
 

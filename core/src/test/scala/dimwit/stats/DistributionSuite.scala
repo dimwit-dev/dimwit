@@ -474,7 +474,7 @@ class DistributionSuite extends DimwitTest:
   describe("Categorical"):
     it("logProb matches expected value"):
       val probs = Prob(Tensor(Shape(Axis[A] -> 4)).fromArray(Array(0.1f, 0.2f, 0.3f, 0.4f)))
-      val x = Tensor0(2)
+      val x = Idx(Axis[A])(2)
 
       val dist = Categorical(probs)
       val scalaLogProb = dist.logProb(x)
@@ -485,9 +485,10 @@ class DistributionSuite extends DimwitTest:
       val probs = Prob(Tensor(Shape(Axis[A] -> 4)).fromArray(Array(0.1f, 0.2f, 0.3f, 0.4f)))
 
       val dist = Categorical(probs)
+      // Positions out of range can only be made with an unchecked cast (or for an axis A of another extent).
       // JAX would clamp 4 to the last index and wrap -1 around to it, giving log(0.4)
-      dist.logProb(Tensor0(4)).asFloat.item should be(Float.NegativeInfinity)
-      dist.logProb(Tensor0(-1)).asFloat.item should be(Float.NegativeInfinity)
+      dist.logProb(Tensor0(4).asType(VType[Idx[A]])).asFloat.item should be(Float.NegativeInfinity)
+      dist.logProb(Tensor0(-1).asType(VType[Idx[A]])).asFloat.item should be(Float.NegativeInfinity)
 
     it("sample distribution matches probabilities"):
       val probs = Prob(Tensor(Shape(Axis[A] -> 4)).fromArray(Array(0.1f, 0.2f, 0.3f, 0.4f)))
