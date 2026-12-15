@@ -110,7 +110,7 @@ object Bernoulli:
     new Bernoulli(probs)
 
 /** Binomial distribution - number of successes in n independent Bernoulli trials */
-class Binomial[T <: Tuple: Labels, V: IsInteger](val n: Tensor0[V], val probs: Tensor[T, Prob]) extends IndependentDistribution[T, V]:
+class Binomial[T <: Tuple: Labels, V: IsInteger](val n: Tensor[T, V], val probs: Tensor[T, Prob]) extends IndependentDistribution[T, V]:
 
   override def elementWiseLogProb(x: Tensor[T, V]): Tensor[T, LogProb] =
     liftPyTensor(jstats.binom.logpmf(x.jaxValue, n = n.jaxValue, p = probs.jaxValue))
@@ -123,9 +123,14 @@ class Binomial[T <: Tuple: Labels, V: IsInteger](val n: Tensor0[V], val probs: T
 
 object Binomial:
 
-  /** Create a Binomial distribution from number of trials and probability tensor */
-  def apply[T <: Tuple: Labels, V: IsInteger](n: Tensor0[V], probs: Tensor[T, Prob]): Binomial[T, V] =
+  /** Create a Binomial distribution with a number of trials for each element */
+  def apply[T <: Tuple: Labels, V: IsInteger](n: Tensor[T, V], probs: Tensor[T, Prob]): Binomial[T, V] =
+    require(n.shape.dimensions == probs.shape.dimensions, "n and probs must have the same dimensions")
     new Binomial(n, probs)
+
+  /** Create a Binomial distribution in which all elements share the same number of trials */
+  def sharedTrials[T <: Tuple: Labels, V: IsInteger](n: Tensor0[V], probs: Tensor[T, Prob]): Binomial[T, V] =
+    new Binomial(n.broadcastTo(probs.shape), probs)
 
 /** Cauchy distribution */
 class Cauchy[T <: Tuple: Labels, V: IsFloating](val loc: Tensor[T, V], val scale: Tensor[T, V]) extends IndependentDistribution[T, V]:
@@ -192,7 +197,7 @@ object HalfNormal:
     new HalfNormal(loc, scale)
 
 /** Student's t-distribution */
-class StudentT[T <: Tuple: Labels, V: IsFloating](val df: Tensor0[V], val loc: Tensor[T, V], val scale: Tensor[T, V]) extends IndependentDistribution[T, V]:
+class StudentT[T <: Tuple: Labels, V: IsFloating](val df: Tensor[T, V], val loc: Tensor[T, V], val scale: Tensor[T, V]) extends IndependentDistribution[T, V]:
 
   override def elementWiseLogProb(x: Tensor[T, V]): Tensor[T, LogProb] =
     LogProb.fromPy(jstats.t.logpdf(x.jaxValue, df = df.jaxValue, loc = loc.jaxValue, scale = scale.jaxValue))
@@ -204,10 +209,17 @@ class StudentT[T <: Tuple: Labels, V: IsFloating](val df: Tensor0[V], val loc: T
 
 object StudentT:
 
-  /** Create a Student's t-distribution from parameters */
-  def apply[T <: Tuple: Labels, V: IsFloating](df: Tensor0[V], loc: Tensor[T, V], scale: Tensor[T, V]): StudentT[T, V] =
-    require(loc.shape.dimensions == scale.shape.dimensions, "loc, and scale must have the same dimensions")
+  /** Create a Student's t-distribution with degrees of freedom for each element */
+  def apply[T <: Tuple: Labels, V: IsFloating](df: Tensor[T, V], loc: Tensor[T, V], scale: Tensor[T, V]): StudentT[T, V] =
+    require(
+      df.shape.dimensions == loc.shape.dimensions && loc.shape.dimensions == scale.shape.dimensions,
+      "df, loc and scale must have the same dimensions"
+    )
     new StudentT(df, loc, scale)
+
+  /** Create a Student's t-distribution in which all elements share the same degrees of freedom */
+  def sharedDf[T <: Tuple: Labels, V: IsFloating](df: Tensor0[V], loc: Tensor[T, V], scale: Tensor[T, V]): StudentT[T, V] =
+    apply(df.broadcastTo(loc.shape), loc, scale)
 
 /** Beta distribution */
 class Beta[T <: Tuple: Labels, V: IsFloating](val alpha: Tensor[T, V], val beta: Tensor[T, V]) extends IndependentDistribution[T, V]:
