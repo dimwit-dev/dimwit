@@ -203,7 +203,7 @@ class DistributionSuite extends DimwitTest:
       val probs = Tensor(Shape(Axis[A] -> 3)).fromArray(Array(0.3f, 0.5f, 0.8f))
       val x = Tensor(Shape(Axis[A] -> 3)).fromArray(Array(3, 5, 8))
 
-      val dist = Binomial(n, Prob(probs))
+      val dist = Binomial.sharedTrials(n, Prob(probs))
       val scalaLogProbs = dist.elementWiseLogProb(x)
       val jaxLogProbs = liftPyTensor1(Axis[A], VType[Float32])(
         jstats.binom.logpmf(x.jaxValue, n = n.jaxValue, p = probs.jaxValue)
@@ -215,13 +215,13 @@ class DistributionSuite extends DimwitTest:
       val probs = Tensor(Shape(Axis[A] -> 2)).fromArray(Array(0.3f, 0.5f))
       val x = Tensor(Shape(Axis[A] -> 2)).fromArray(Array(-1, 11))
 
-      val dist = Binomial(n, Prob(probs))
+      val dist = Binomial.sharedTrials(n, Prob(probs))
       val logProbs = dist.elementWiseLogProb(x)
       logProbs.asFloat.toArray.foreach(v => v should be(Float.NegativeInfinity))
 
     it("sample means approximates n*p"):
       val n = Tensor0(20)
-      val binomial = Binomial(
+      val binomial = Binomial.sharedTrials(
         n,
         Prob(Tensor(Shape(Axis[A] -> 2)).fromArray(Array(0.3f, 0.7f)))
       )
@@ -235,7 +235,7 @@ class DistributionSuite extends DimwitTest:
       val n = Tensor0(1)
       val probs = Tensor(Shape(Axis[A] -> 3)).fromArray(Array(0.2f, 0.5f, 0.9f))
 
-      val binomial = Binomial(n, Prob(probs))
+      val binomial = Binomial.sharedTrials(n, Prob(probs))
       val key = Random.Key(123)
       val samples = key.splitvmap(Axis[Samples] -> 5000)(k => binomial.sample(k))
       val sampleMeans = samples.asFloat32.mean(Axis[Samples])
@@ -245,12 +245,45 @@ class DistributionSuite extends DimwitTest:
       val n = Tensor0(5)
       val probsEdge = Tensor(Shape(Axis[A] -> 2)).fromArray(Array(0.0f, 1.0f))
 
-      val binomial = Binomial(n, Prob(probsEdge))
+      val binomial = Binomial.sharedTrials(n, Prob(probsEdge))
       val key = Random.Key(456)
       val samples = key.splitvmap(Axis[Samples] -> 100)(k => binomial.sample(k))
       val sampleMeans = samples.asFloat32.mean(Axis[Samples])
       val expectedMeans = Tensor(Shape(Axis[A] -> 2)).fromArray(Array(0.0f, n.item.toFloat))
       sampleMeans should approxEqual(expectedMeans, 0.1f)
+
+    it("logProbs matches JAX with a number of trials per element"):
+      val n = Tensor(Shape(Axis[A] -> 3)).fromArray(Array(5, 10, 20))
+      val probs = Tensor(Shape(Axis[A] -> 3)).fromArray(Array(0.3f, 0.5f, 0.8f))
+      val x = Tensor(Shape(Axis[A] -> 3)).fromArray(Array(2, 5, 16))
+
+      val dist = Binomial(n, Prob(probs))
+      val scalaLogProbs = dist.elementWiseLogProb(x)
+      val jaxLogProbs = liftPyTensor1(Axis[A], VType[Float32])(
+        jstats.binom.logpmf(x.jaxValue, n = n.jaxValue, p = probs.jaxValue)
+      )
+      scalaLogProbs.asFloat should approxEqual(jaxLogProbs)
+
+    it("sample means approximates n*p with a number of trials per element"):
+      val n = Tensor(Shape(Axis[A] -> 2)).fromArray(Array(5, 40))
+      val probs = Tensor(Shape(Axis[A] -> 2)).fromArray(Array(0.3f, 0.7f))
+      val binomial = Binomial(n, Prob(probs))
+      val key = Random.Key(42)
+      val samples = key.splitvmap(Axis[Samples] -> 10000)(k => binomial.sample(k))
+      val sampleMeans = samples.asFloat32.mean(Axis[Samples])
+      sampleMeans should approxEqual(probs * n.asFloat32, 0.5f)
+
+    it("sharedTrials is the same as a constant number of trials per element"):
+      val probs = Prob(Tensor(Shape(Axis[A] -> 3)).fromArray(Array(0.2f, 0.5f, 0.9f)))
+      val x = Tensor(Shape(Axis[A] -> 3)).fromArray(Array(1, 4, 6))
+      val shared = Binomial.sharedTrials(Tensor0(7), probs)
+      val perElement = Binomial(Tensor(Shape(Axis[A] -> 3)).fill(7), probs)
+      shared.elementWiseLogProb(x).asFloat should approxEqual(perElement.elementWiseLogProb(x).asFloat)
+
+    it("requires n and probs to have the same dimensions"):
+      val n = Tensor(Shape(Axis[A] -> 2)).fill(10)
+      val probs = Prob(Tensor(Shape(Axis[A] -> 3)).fill(0.5f))
+      an[IllegalArgumentException] should be thrownBy Binomial(n, probs)
 
   describe("Cauchy"):
     it("logProbs matches JAX"):
@@ -358,7 +391,7 @@ class DistributionSuite extends DimwitTest:
       val scale = Tensor(Shape(Axis[A] -> 3)).fromArray(Array(1.0f, 0.5f, 2.0f))
       val x = Tensor(Shape(Axis[A] -> 3)).fromArray(Array(0.5f, 1.5f, -1.0f))
 
-      val dist = StudentT(df, loc, scale)
+      val dist = StudentT.sharedDf(df, loc, scale)
       val scalaLogProbs = dist.elementWiseLogProb(x)
       val jaxLogProbs = liftPyTensor1(Axis[A], VType[Float32])(
         jstats.t.logpdf(x.jaxValue, df = df.jaxValue, loc = loc.jaxValue, scale = scale.jaxValue)
@@ -366,7 +399,7 @@ class DistributionSuite extends DimwitTest:
       scalaLogProbs.asFloat should approxEqual(jaxLogProbs)
 
     it("sample means approximates location"):
-      val studentT = StudentT(
+      val studentT = StudentT.sharedDf(
         df = Tensor0(5.0f),
         loc = Tensor(Shape(Axis[A] -> 2)).fromArray(Array(0.0f, 2.0f)),
         scale = Tensor(Shape(Axis[A] -> 2)).fromArray(Array(1.0f, 0.5f))
@@ -376,6 +409,35 @@ class DistributionSuite extends DimwitTest:
       val sampleMean = samples.mean(Axis[Samples])
       val expectedMean = studentT.loc
       sampleMean should approxEqual(expectedMean, 0.2f)
+
+    it("logProbs matches JAX with degrees of freedom per element"):
+      val df = Tensor(Shape(Axis[A] -> 3)).fromArray(Array(1.0f, 5.0f, 30.0f))
+      val loc = Tensor(Shape(Axis[A] -> 3)).fromArray(Array(0.0f, 1.0f, -0.5f))
+      val scale = Tensor(Shape(Axis[A] -> 3)).fromArray(Array(1.0f, 0.5f, 2.0f))
+      val x = Tensor(Shape(Axis[A] -> 3)).fromArray(Array(0.5f, 1.5f, -1.0f))
+
+      val dist = StudentT(df, loc, scale)
+      val scalaLogProbs = dist.elementWiseLogProb(x)
+      val jaxLogProbs = liftPyTensor1(Axis[A], VType[Float32])(
+        jstats.t.logpdf(x.jaxValue, df = df.jaxValue, loc = loc.jaxValue, scale = scale.jaxValue)
+      )
+      scalaLogProbs.asFloat should approxEqual(jaxLogProbs)
+
+    it("sample means approximates location with degrees of freedom per element"):
+      val studentT = StudentT(
+        df = Tensor(Shape(Axis[A] -> 2)).fromArray(Array(4.0f, 10.0f)),
+        loc = Tensor(Shape(Axis[A] -> 2)).fromArray(Array(0.0f, 2.0f)),
+        scale = Tensor(Shape(Axis[A] -> 2)).fromArray(Array(1.0f, 0.5f))
+      )
+      val key = Random.Key(42)
+      val samples = key.splitvmap(Axis[Samples] -> 10000)(k => studentT.sample(k))
+      samples.mean(Axis[Samples]) should approxEqual(studentT.loc, 0.2f)
+
+    it("requires df, loc and scale to have the same dimensions"):
+      val df = Tensor(Shape(Axis[A] -> 2)).fill(5.0f)
+      val loc = Tensor(Shape(Axis[A] -> 3)).fill(0.0f)
+      val scale = Tensor(Shape(Axis[A] -> 3)).fill(1.0f)
+      an[IllegalArgumentException] should be thrownBy StudentT(df, loc, scale)
 
   describe("MVNormal"):
     it("logProb matches JAX"):
@@ -672,7 +734,7 @@ class DistributionSuite extends DimwitTest:
     checkTypes("Cauchy", Cauchy(loc, scale), x)
     checkTypes("HalfCauchy", HalfCauchy(loc, scale), x)
     checkTypes("HalfNormal", HalfNormal(loc, scale), x)
-    checkTypes("StudentT", StudentT(Tensor0(3.0f).asType(VType[Float16]), loc, scale), x)
+    checkTypes("StudentT", StudentT.sharedDf(Tensor0(3.0f).asType(VType[Float16]), loc, scale), x)
     checkTypes("Beta", Beta(f16(2.0f, 3.0f), f16(2.0f, 1.0f)), f16(0.3f, 0.6f))
     checkTypes("Exponential", Exponential(f16(1.0f, 2.0f)), x)
     checkTypes("Gamma", Gamma(f16(2.0f, 3.0f), f16(1.0f, 2.0f)), x)
