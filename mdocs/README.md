@@ -109,7 +109,7 @@ lazy val myProject = (project in file("."))
   .settings(
     name := "my-project",
     libraryDependencies ++= Seq(
-      "ch.contrafactus" %% "dimwit-core" % "0.2.0"
+      "ch.contrafactus" %% "dimwit-core" % "0.3.0"
     ),
     fork := true
   )
