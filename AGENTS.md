@@ -262,6 +262,244 @@ val rank3 = Tensor(Shape3(Axis[A] -> 1, Axis[B] -> 1, Axis[C] -> 1)).fill(0.0f).
 
 **Note**: For a `Range`, prefer `Tensor1(Axis[A]).fromRange(...)`, which creates the values in JAX without copying them from Scala.
 
+### Conversion to Rows (Data Frame Format) with `toRows`
+
+`toRows` converts a tensor to the long ("tidy") format of data frames: one row per **element**, with one column per axis
+and a value column. A row is a **named tuple**: the field names are the axis labels, the axis fields hold the integer
+position of the element along that axis, and the field `value` holds the element. The rows run in row-major order
+(the last axis changes fastest). Like the Seq conversions, `toRows` needs `import dimwit.conversions.*`.
+
+```scala
+trait City derives Label
+trait Day derives Label
+
+val temp = Tensor2(Axis[City], Axis[Day]).fromArray(Array(Array(8.0f, 9.5f, 7.0f), Array(11.0f, 12.5f, 10.0f)))
+
+// 2 x 3 elements give 6 rows: (0, 0, 8.0), (0, 1, 9.5), (0, 2, 7.0), (1, 0, 11.0), (1, 1, 12.5), (1, 2, 10.0)
+val tempRows: IndexedSeq[(City: Int, Day: Int, value: Float)] = temp.toRows
+val warmDays = tempRows.filter(_.value > 10.0f).map(r => (r.City, r.Day)) // (1, 0), (1, 1)
+```
+
+The axis columns hold **positions**, relative to the converted tensor: after
+`temp.select(Axis[Day].at(1 until 3))`, `Day = 0` is the original day 1. To replace positions by names, or to rename
+columns, map the rows:
+
+```scala
+val cityNames = IndexedSeq("Bern", "Basel")
+val renamed = tempRows.map(r => (city = cityNames(r.City), day = r.Day, temp = r.value))
+```
+
+A **record of tensors** with the same axes, given as a named tuple, becomes one table with one value column per
+tensor: the names of the named tuple become the names of the value columns. As the tensors have the same axes, their
+positions coincide, so each row holds the values of all tensors at one position. This gives the wide rows for e.g. a
+scatter plot of one tensor against another. The value types may differ. A named tuple of tensors is also a
+`TensorTree`, so the same record can be passed to `jit`, `vmap` or `grad` before it is converted.
+
+```scala
+val rain = Tensor2(Axis[City], Axis[Day]).fromArray(Array(Array(0.0f, 2.5f, 1.0f), Array(4.0f, 0.0f, 0.5f)))
+
+val weather: IndexedSeq[(City: Int, Day: Int, temp: Float, rain: Float)] = (temp = temp, rain = rain).toRows
+
+// A single tensor with a named value column
+val tempOnly: IndexedSeq[(City: Int, Day: Int, temp: Float)] = (temp = temp).toRows
+```
+
+For the **long** format, one row per value with a column that names the measure, fold the wide rows downstream, e.g.
+with Vega-Lite's `fold` transform.
+
+```scala
+// ERROR: the tensors must have the same axes in the same order
+val transposed = (temp = temp, rain = rain.transpose).toRows
+// error:
+// value toRows is not a member of (
+//   temp :
+//     dimwit.tensor.Tensor2[repl.MdocSession.MdocApp.City,
+//       repl.MdocSession.MdocApp.Day, dimwit.tensor.DType.Float32]
+//   ,
+// rain :
+//   dimwit.tensor.Tensor2[repl.MdocSession.MdocApp.Day,
+//     repl.MdocSession.MdocApp.City, dimwit.tensor.DType.Float32]
+// ).
+// An extension method was tried, but could not be fully constructed:
+// 
+//     {
+//       val tensors$proxy4:
+//         (
+//           temp :
+//             dimwit.tensor.Tensor2[repl.MdocSession.MdocApp.City,
+//               repl.MdocSession.MdocApp.Day, dimwit.tensor.DType.Float32]
+//           ,
+//         rain :
+//           dimwit.tensor.Tensor2[repl.MdocSession.MdocApp.Day,
+//             repl.MdocSession.MdocApp.City, dimwit.tensor.DType.Float32]
+//         )
+//        =
+//         NamedTuple.build[Tuple2["temp", "rain"]]()[
+//           (
+//             dimwit.tensor.Tensor2[repl.MdocSession.MdocApp.City,
+//               repl.MdocSession.MdocApp.Day, dimwit.tensor.DType.Float32],
+//             dimwit.tensor.Tensor2[repl.MdocSession.MdocApp.Day,
+//               repl.MdocSession.MdocApp.City, dimwit.tensor.DType.Float32]
+//           )
+//         ](
+//           Tuple2.apply[
+//             dimwit.tensor.Tensor2[repl.MdocSession.MdocApp.City,
+//               repl.MdocSession.MdocApp.Day, dimwit.tensor.DType.Float32],
+//             dimwit.tensor.Tensor2[repl.MdocSession.MdocApp.Day,
+//               repl.MdocSession.MdocApp.City, dimwit.tensor.DType.Float32]
+//           ](repl.MdocSession.MdocApp.temp,
+//             dimwit.transpose[repl.MdocSession.MdocApp.City,
+//               repl.MdocSession.MdocApp.Day, dimwit.tensor.DType.Float32](
+//               repl.MdocSession.MdocApp.rain)(
+//               repl.MdocSession.MdocApp.City.derived$Label,
+//               repl.MdocSession.MdocApp.Day.derived$Label)
+//           )
+//         )
+//       ???
+//     }
+// 
+//     failed with:
+// 
+//         All tensors must have the same axes in the same order, but temp has (City, Day) and rain has (Day, City).
+// val transposed = (temp = temp, rain = rain.transpose).toRows
+//                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+```scala
+// ERROR: a plain tuple has no names for the value columns
+val unnamed = (temp, rain).toRows
+// error:
+// value toRows is not a member of (
+//   dimwit.tensor.Tensor2[repl.MdocSession.MdocApp.City,
+//     repl.MdocSession.MdocApp.Day, dimwit.tensor.DType.Float32],
+//   dimwit.tensor.Tensor2[repl.MdocSession.MdocApp.City,
+//     repl.MdocSession.MdocApp.Day, dimwit.tensor.DType.Float32]
+// ).
+// An extension method was tried, but could not be fully constructed:
+// 
+//     ???
+// 
+//     failed with:
+// 
+//         The tensors must be given as a named tuple, whose names become the value columns, e.g. (x = xs, y = ys).toRows.
+// val unnamed = (temp, rain).toRows
+//               ^^^^^^^^^^^^^^^^^^^
+```
+
+```scala
+// ERROR at runtime: the tensors must have the same extents
+(temp = temp, rain = rain.select(Axis[Day].at(0 until 2))).toRows
+// java.lang.IllegalArgumentException: requirement failed: All tensors must have the same shape, but temp has Shape(City -> 2, Day -> 3) and rain has Shape(City -> 2, Day -> 2)
+// 	at scala.Predef$.require(Predef.scala:389)
+// 	at dimwit.conversions.RowConversions$.rows$$anonfun$2(RowConversions.scala:54)
+// 	at scala.runtime.function.JProcedure1.apply(JProcedure1.java:15)
+// 	at scala.runtime.function.JProcedure1.apply(JProcedure1.java:10)
+// 	at scala.collection.immutable.List.foreach(List.scala:331)
+// 	at dimwit.conversions.RowConversions$.rows(RowConversions.scala:53)
+// 	at dimwit.conversions.RowConversions$.inline$rows(RowConversions.scala:50)
+// 	at repl.MdocSession$MdocApp.$init$$$anonfun$6(AGENTS.md:256)
+```
+
+Primed and merged axes are named like their labels, so their fields need backticks: `Tensor2(Axis[A] -> 3).eye.toRows`
+has the fields `A`, `` `A'` `` and `value`, and `t.flatten.toRows` of a `Tensor2[A, B, V]` has `` `A*B` `` and `value`.
+
+```scala
+// ERROR: the column names must be distinct, but two labels have the same simple name
+object other:
+  trait City derives Label
+val clash = Tensor2(Axis[City] -> 1, Axis[other.City] -> 1).eye.toRows
+// error:
+// value toRows is not a member of dimwit.tensor.Tensor2[repl.MdocSession.MdocApp.City,
+//   repl.MdocSession.MdocApp.other.City², dimwit.tensor.DType.Float32].
+// An extension method was tried, but could not be fully constructed:
+// 
+//     {
+//       val t$proxy1:
+//         dimwit.tensor.Tensor2[repl.MdocSession.MdocApp.City,
+//           repl.MdocSession.MdocApp.other.City, dimwit.tensor.DType.Float32]
+//        =
+//         dimwit.Tensor2.apply[repl.MdocSession.MdocApp.City,
+//           repl.MdocSession.MdocApp.other.City](
+//           new dimwit.Axis[repl.MdocSession.MdocApp.City](
+//             repl.MdocSession.MdocApp.City.derived$Label)() -> 1,
+//           new dimwit.Axis[repl.MdocSession.MdocApp.other.City](
+//             repl.MdocSession.MdocApp.other.City.derived$Label)() -> 1
+//         )(repl.MdocSession.MdocApp.City.derived$Label,
+//           repl.MdocSession.MdocApp.other.City.derived$Label).eye
+//       {
+//         val tensors$proxy5:
+//           (value :
+//             dimwit.tensor.Tensor[
+//               (repl.MdocSession.MdocApp.City, repl.MdocSession.MdocApp.other.City),
+//               dimwit.tensor.DType.Float32]
+//           )
+//          =
+//           NamedTuple.build[Tuple1["value"]]()[
+//             Tuple1[
+//               dimwit.tensor.Tensor[
+//                 (repl.MdocSession.MdocApp.City, repl.MdocSession.MdocApp.other.City)
+//                   ,
+//               dimwit.tensor.DType.Float32]
+//             ]
+//           ](
+//             Tuple1.apply[
+//               dimwit.tensor.Tensor[
+//                 (repl.MdocSession.MdocApp.City, repl.MdocSession.MdocApp.other.City)
+//                   ,
+//               dimwit.tensor.DType.Float32]
+//             ](t$proxy1)
+//           )
+//         ???
+//       }
+//     }
+// 
+//     failed with:
+// 
+//         The column names of the rows must be distinct, but City occurs more than once in (City, City, value).
+// 
+// where:    City  is a trait in object MdocApp
+//           City² is a trait in object other
+// 
+// val clash = Tensor2(Axis[City] -> 1, Axis[other.City] -> 1).eye.toRows
+//             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+**Note**: `toRows` cannot be used inside `jit`, where the values of a traced tensor are unknown. The column names are
+derived from the label types, so a hand-written `Label` with a custom `name` is not reflected.
+
+### Conversion from Rows to Columns with `toColumns`
+
+`toColumns` is the way back: it turns the row-oriented form of a table, a `Seq` of named tuples (e.g. read from a
+CSV file), into its column-oriented form, a record of tensors. The rows are stacked along a new axis, given as the
+argument, and each column becomes a vector along it, named as the column. The value types are derived from the column
+types as for `fromArray` (`Float` -> `Float32`, `Int` -> `Int32`, `Boolean` -> `Bool`, ...).
+
+```scala
+trait Person derives Label
+
+val people: IndexedSeq[(height: Float, weight: Float, age: Int)] =
+  IndexedSeq((height = 1.80f, weight = 75.0f, age = 30), (height = 1.65f, weight = 60.0f, age = 25))
+
+val columns: (height: Tensor1[Person, Float32], weight: Tensor1[Person, Float32], age: Tensor1[Person, Int32]) =
+  people.toColumns(Axis[Person])
+
+// toRows gives the rows back, with an additional column for the positions along Person ...
+val peopleRows: IndexedSeq[(Person: Int, height: Float, weight: Float, age: Int)] = columns.toRows
+
+// ... which toColumns takes as the positions: it must hold 0, 1, 2, ... in order, and it is not converted
+val columnsAgain: (height: Tensor1[Person, Float32], weight: Tensor1[Person, Float32], age: Tensor1[Person, Int32]) =
+  peopleRows.toColumns(Axis[Person])
+```
+
+```scala
+// ERROR: only numeric and Boolean columns can become tensors; encode or drop other columns first
+val withNames = IndexedSeq((name = "Ann", height = 1.70f)).toColumns(Axis[Person])
+// error:
+// The column name of type String can't become a tensor; only columns of type Float, Double, Byte, Short, Int, Long and Boolean can. Encode or drop the column first.
+// val withNames = IndexedSeq((name = "Ann", height = 1.70f)).toColumns(Axis[Person])
+//                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
 ### Identity Matrices with `eye`
 
 `eye` is a creation method on the rank 2 factory: fix the shape first, then ask for the identity matrix.
@@ -569,10 +807,10 @@ val wrong = t.sum(Axis[C])
 // Conflicting definitions:
 // val t:
 //   dimwit.tensor.Tensor2[MdocApp0.this.A, MdocApp0.this.B,
-//     dimwit.tensor.DType.Float32] in class MdocApp0 at line 81 and
+//     dimwit.tensor.DType.Float32] in class MdocApp0 at line 100 and
 // val t:
 //   dimwit.tensor.Tensor2[MdocApp0.this.A, MdocApp0.this.B,
-//     dimwit.tensor.DType.Float32] in class MdocApp0 at line 127
+//     dimwit.tensor.DType.Float32] in class MdocApp0 at line 146
 //
 ```
 
@@ -614,10 +852,10 @@ val wrong = t + 5.0f  // Use +! instead
 // Conflicting definitions:
 // val t:
 //   dimwit.tensor.Tensor2[MdocApp0.this.A, MdocApp0.this.B,
-//     dimwit.tensor.DType.Float32] in class MdocApp0 at line 81 and
+//     dimwit.tensor.DType.Float32] in class MdocApp0 at line 100 and
 // val t:
 //   dimwit.tensor.Tensor2[MdocApp0.this.A, MdocApp0.this.B,
-//     dimwit.tensor.DType.Float32] in class MdocApp0 at line 136
+//     dimwit.tensor.DType.Float32] in class MdocApp0 at line 155
 //
 ```
 
@@ -707,19 +945,19 @@ val wrong = m1.dot(Axis[B])(m2)
 // Conflicting definitions:
 // val m1:
 //   dimwit.tensor.Tensor2[MdocApp1.this.A, MdocApp1.this.B,
-//     dimwit.tensor.DType.Float32] in class MdocApp1 at line 158 and
+//     dimwit.tensor.DType.Float32] in class MdocApp1 at line 177 and
 // val m1:
 //   dimwit.tensor.Tensor2[MdocApp1.this.A, MdocApp1.this.B,
-//     dimwit.tensor.DType.Float32] in class MdocApp1 at line 161
+//     dimwit.tensor.DType.Float32] in class MdocApp1 at line 180
 // 
 // error: 
 // Conflicting definitions:
 // val m2:
 //   dimwit.tensor.Tensor2[MdocApp1.this.B, MdocApp1.this.C,
-//     dimwit.tensor.DType.Float32] in class MdocApp1 at line 159 and
+//     dimwit.tensor.DType.Float32] in class MdocApp1 at line 178 and
 // val m2:
 //   dimwit.tensor.Tensor2[MdocApp1.this.C, MdocApp1.this.D,
-//     dimwit.tensor.DType.Float32] in class MdocApp1 at line 162
+//     dimwit.tensor.DType.Float32] in class MdocApp1 at line 181
 //
 ```
 
@@ -861,7 +1099,7 @@ grid.select(Axis[A].at(3, 2))
 // 	at dimwit.tensor.tensorops.StructuralExtensions$.windowExtents(StructuralOps.scala:762)
 // 	at dimwit.tensor.tensorops.StructuralExtensions$.select(StructuralOps.scala:600)
 // 	at dimwit.package$.select(package.scala:80)
-// 	at repl.MdocSession$MdocApp20.$init$$$anonfun$6(AGENTS.md:809)
+// 	at repl.MdocSession$MdocApp24.$init$$$anonfun$10(AGENTS.md:910)
 ```
 
 ---

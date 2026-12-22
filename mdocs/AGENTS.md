@@ -190,6 +190,108 @@ val rank3 = Tensor(Shape3(Axis[A] -> 1, Axis[B] -> 1, Axis[C] -> 1)).fill(0.0f).
 
 **Note**: For a `Range`, prefer `Tensor1(Axis[A]).fromRange(...)`, which creates the values in JAX without copying them from Scala.
 
+### Conversion to Rows (Data Frame Format) with `toRows`
+
+`toRows` converts a tensor to the long ("tidy") format of data frames: one row per **element**, with one column per axis
+and a value column. A row is a **named tuple**: the field names are the axis labels, the axis fields hold the integer
+position of the element along that axis, and the field `value` holds the element. The rows run in row-major order
+(the last axis changes fastest). Like the Seq conversions, `toRows` needs `import dimwit.conversions.*`.
+
+```scala mdoc:silent
+trait City derives Label
+trait Day derives Label
+
+val temp = Tensor2(Axis[City], Axis[Day]).fromArray(Array(Array(8.0f, 9.5f, 7.0f), Array(11.0f, 12.5f, 10.0f)))
+
+// 2 x 3 elements give 6 rows: (0, 0, 8.0), (0, 1, 9.5), (0, 2, 7.0), (1, 0, 11.0), (1, 1, 12.5), (1, 2, 10.0)
+val tempRows: IndexedSeq[(City: Int, Day: Int, value: Float)] = temp.toRows
+val warmDays = tempRows.filter(_.value > 10.0f).map(r => (r.City, r.Day)) // (1, 0), (1, 1)
+```
+
+The axis columns hold **positions**, relative to the converted tensor: after
+`temp.select(Axis[Day].at(1 until 3))`, `Day = 0` is the original day 1. To replace positions by names, or to rename
+columns, map the rows:
+
+```scala mdoc:silent
+val cityNames = IndexedSeq("Bern", "Basel")
+val renamed = tempRows.map(r => (city = cityNames(r.City), day = r.Day, temp = r.value))
+```
+
+A **record of tensors** with the same axes, given as a named tuple, becomes one table with one value column per
+tensor: the names of the named tuple become the names of the value columns. As the tensors have the same axes, their
+positions coincide, so each row holds the values of all tensors at one position. This gives the wide rows for e.g. a
+scatter plot of one tensor against another. The value types may differ. A named tuple of tensors is also a
+`TensorTree`, so the same record can be passed to `jit`, `vmap` or `grad` before it is converted.
+
+```scala mdoc:silent
+val rain = Tensor2(Axis[City], Axis[Day]).fromArray(Array(Array(0.0f, 2.5f, 1.0f), Array(4.0f, 0.0f, 0.5f)))
+
+val weather: IndexedSeq[(City: Int, Day: Int, temp: Float, rain: Float)] = (temp = temp, rain = rain).toRows
+
+// A single tensor with a named value column
+val tempOnly: IndexedSeq[(City: Int, Day: Int, temp: Float)] = (temp = temp).toRows
+```
+
+For the **long** format, one row per value with a column that names the measure, fold the wide rows downstream, e.g.
+with Vega-Lite's `fold` transform.
+
+```scala mdoc:fail
+// ERROR: the tensors must have the same axes in the same order
+val transposed = (temp = temp, rain = rain.transpose).toRows
+```
+
+```scala mdoc:fail
+// ERROR: a plain tuple has no names for the value columns
+val unnamed = (temp, rain).toRows
+```
+
+```scala mdoc:crash
+// ERROR at runtime: the tensors must have the same extents
+(temp = temp, rain = rain.select(Axis[Day].at(0 until 2))).toRows
+```
+
+Primed and merged axes are named like their labels, so their fields need backticks: `Tensor2(Axis[A] -> 3).eye.toRows`
+has the fields `A`, `` `A'` `` and `value`, and `t.flatten.toRows` of a `Tensor2[A, B, V]` has `` `A*B` `` and `value`.
+
+```scala mdoc:fail
+// ERROR: the column names must be distinct, but two labels have the same simple name
+object other:
+  trait City derives Label
+val clash = Tensor2(Axis[City] -> 1, Axis[other.City] -> 1).eye.toRows
+```
+
+**Note**: `toRows` cannot be used inside `jit`, where the values of a traced tensor are unknown. The column names are
+derived from the label types, so a hand-written `Label` with a custom `name` is not reflected.
+
+### Conversion from Rows to Columns with `toColumns`
+
+`toColumns` is the way back: it turns the row-oriented form of a table, a `Seq` of named tuples (e.g. read from a
+CSV file), into its column-oriented form, a record of tensors. The rows are stacked along a new axis, given as the
+argument, and each column becomes a vector along it, named as the column. The value types are derived from the column
+types as for `fromArray` (`Float` -> `Float32`, `Int` -> `Int32`, `Boolean` -> `Bool`, ...).
+
+```scala mdoc:silent
+trait Person derives Label
+
+val people: IndexedSeq[(height: Float, weight: Float, age: Int)] =
+  IndexedSeq((height = 1.80f, weight = 75.0f, age = 30), (height = 1.65f, weight = 60.0f, age = 25))
+
+val columns: (height: Tensor1[Person, Float32], weight: Tensor1[Person, Float32], age: Tensor1[Person, Int32]) =
+  people.toColumns(Axis[Person])
+
+// toRows gives the rows back, with an additional column for the positions along Person ...
+val peopleRows: IndexedSeq[(Person: Int, height: Float, weight: Float, age: Int)] = columns.toRows
+
+// ... which toColumns takes as the positions: it must hold 0, 1, 2, ... in order, and it is not converted
+val columnsAgain: (height: Tensor1[Person, Float32], weight: Tensor1[Person, Float32], age: Tensor1[Person, Int32]) =
+  peopleRows.toColumns(Axis[Person])
+```
+
+```scala mdoc:fail
+// ERROR: only numeric and Boolean columns can become tensors; encode or drop other columns first
+val withNames = IndexedSeq((name = "Ann", height = 1.70f)).toColumns(Axis[Person])
+```
+
 ### Identity Matrices with `eye`
 
 `eye` is a creation method on the rank 2 factory: fix the shape first, then ask for the identity matrix.
