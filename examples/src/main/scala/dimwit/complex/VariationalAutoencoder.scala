@@ -136,8 +136,13 @@ object VariationalAutoencoderExample:
     val numSamples = 59904
     val numEpochs = 100
 
-    val (dataKey, trainKey) = Random.Key(42).split2()
-    val (initKey, restKey) = trainKey.split2()
+    // One independent key per purpose, derived from a single root key
+    val rootKey = Random.Key(42)
+    val initKey = rootKey.foldIn(0)
+    val trainKey = rootKey.foldIn(1)
+    val evalKey = rootKey.foldIn(2)
+    val reconstructKey = rootKey.foldIn(3)
+    val sampleKey = rootKey.foldIn(4)
 
     val (trainImages, _) = MNISTLoader.createTrainingDataset(maxSamples = Some(numSamples)).get
     val (testImages, _) = MNISTLoader.createTestDataset(maxSamples = Some(numTestSamples)).get
@@ -215,14 +220,11 @@ object VariationalAutoencoderExample:
     val (jitDonate, jitStep, jitReclaim) = jitDonating(trainBatch)
 
     def trainEpoch(key: Random.Key, epoch: Int, params: Params, state: Unit): (Params, Unit) =
-      val batchKeys = key.split(batches.size)
       jitReclaim(
-        batches.zip(batchKeys).foldLeft(jitDonate(params, state)):
-          case ((batchParams, state), (batch, key)) =>
-            jitStep(key, batch, batchParams, state)
+        batches.zipWithIndex.foldLeft(jitDonate(params, state)):
+          case ((batchParams, state), (batch, batchIndex)) =>
+            jitStep(key.foldIn(batchIndex), batch, batchParams, state)
       )
-
-    val keysForEpochs = dataKey.split(numEpochs)
 
     val initialParams = Params(encoderParams, decoderParams).map([T <: Tuple] => (n: Labels[T]) ?=> (t: Tensor[T, Float32]) => t *! 0.1f)
     val initState = optimizer.init(initialParams)
@@ -230,11 +232,11 @@ object VariationalAutoencoderExample:
     val (trainedParams, _) = (0 until numEpochs).foldLeft(initialParams, initState):
       case ((params, state), epoch) =>
         timed(s"Evaluation $epoch/$numEpochs"):
-          val lossValue = batchLoss(keysForEpochs(epoch), testImages)(params)
+          val lossValue = batchLoss(evalKey.foldIn(epoch), testImages)(params)
           println(s"Test loss in epoch $epoch: $lossValue")
         timed(s"Training $epoch/$numEpochs"):
           dimwit.gc()
-          trainEpoch(keysForEpochs(epoch), epoch, params, state)
+          trainEpoch(trainKey.foldIn(epoch), epoch, params, state)
 
     /*
      * Evaluation
@@ -259,18 +261,20 @@ object VariationalAutoencoderExample:
     val vae = VariationalAutoencoder(trainedParams)
 
     /* Reconstructing images */
-    val reconstructed = testImages(Axis[TestSample].at(0 until 64))
-      .vmap(Axis[TestSample]): sample =>
+    val testBatch = testImages(Axis[TestSample].at(0 until 64))
+    val reconstructKeys = reconstructKey.splitToTensor(Axis[TestSample] -> 64)
+    val reconstructed = zipvmap(Axis[TestSample])(testBatch, reconstructKeys):
+      case (sample, key) =>
         val (mean, logVar) = vae.encoder(sample.flatten)
-        val latent = reparametrize(mean, logVar, dataKey) // TODo Key management
+        val latent = reparametrize(mean, logVar, key.item)
         vae.decoder(latent)
-      .relabel(Axis[TestSample].as(Axis[Prime[Height] |*| Prime[Width]]))
+    .relabel(Axis[TestSample].as(Axis[Prime[Height] |*| Prime[Width]]))
 
     plotImg(toImageGrid(reconstructed))
 
     /* Sampling from the latent space */
     val stdNormal = Normal.standardNormal(Shape1(latentDim))
-    val sampled = dataKey.splitvmap(Axis[Prime[Height] |*| Prime[Width]] -> 64): key =>
+    val sampled = sampleKey.splitvmap(Axis[Prime[Height] |*| Prime[Width]] -> 64): key =>
       val z = stdNormal.sample(key)
       vae.decoder(z)
 
