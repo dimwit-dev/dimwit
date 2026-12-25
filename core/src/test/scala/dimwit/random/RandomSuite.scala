@@ -47,6 +47,18 @@ class RandomSuite extends DimwitTest:
     // The extracted key should have the same underlying JAX key
     extractedKey should equal(key)
 
+  describe("foldIn"):
+    it("with Int is deterministic and gives different keys for different data"):
+      val key = Random.Key(42)
+      key.foldIn(1) should equal(key.foldIn(1))
+      key.foldIn(1) should not equal key.foldIn(2)
+      key.foldIn(1) should not equal key
+
+    it("with Tensor0[Int32] matches the Int version"):
+      val key = Random.Key(42)
+      key.foldIn(Tensor0(7)) should equal(key.foldIn(7))
+      key.foldIn(Tensor0(7)) should not equal key.foldIn(Tensor0(8))
+
   it("splitvmap generates same random numbers as individual calls"):
     val key = Random.Key(456)
     val n = 3

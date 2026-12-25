@@ -498,6 +498,14 @@ Alternatively, we can split a key into a sequence of new keys as follows:
 val keys = key.split(5)
 ```
 
+When keys are needed in a loop, for example one per training step, it is often simpler to derive them with `foldIn`.
+It creates a new key from an existing key and an integer, such as the step number. The result depends only on these two inputs,
+so we don't need to pass a new key from one iteration to the next or know the number of iterations in advance, and step `n` always gets the same key:
+```scala mdoc:silent
+val stepSamples = (0 until 3).map(step => normalDist.sample(key.foldIn(step)))
+```
+`foldIn` also accepts a `Tensor0[Int32]`, so it can be used with an index that is only available as a tensor, for example inside `vmap` or `jit`.
+
 Often we need to create a sequence of random numbers. In this case, we can use the `splitvmap` method, which splits a key into a tensor of new keys and applies a function to each of the new keys. For example, we can create a vector of random numbers drawn from the normal distribution as follows:
 ```scala mdoc:silent
 val sampleVec: Tensor1[A, Float32] = key.splitvmap(Axis[A] -> 3)((k: Key) => normalDist.sample(k))
