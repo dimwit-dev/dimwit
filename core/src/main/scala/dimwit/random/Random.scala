@@ -56,6 +56,12 @@ object Random:
     /** Generate a new key by splitting */
     def next: Key = split2()._2
 
+    /** A new key, derived from this one and `data`: different data give independent keys. */
+    def foldIn(data: Int): Key = Key(Jax.jrandom.fold_in(jaxKey, data))
+
+    /** A new key, derived from this one and `data`: different data give independent keys. */
+    def foldIn(data: Tensor0[Int32]): Key = Key(Jax.jrandom.fold_in(jaxKey, data.jaxValue))
+
     override def equals(other: Any): Boolean =
       other match
         case that: Key => Jax.jnp.array_equal(this.jaxKey, that.jaxKey).item().as[Boolean]
